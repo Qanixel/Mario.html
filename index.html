@@ -198,35 +198,7 @@
             }
         }
 
-        // ==================== 尘土粒子类 ====================
-        class DustParticle {
-            constructor(x, y, vx, vy) {
-                this.x = x;
-                this.y = y;
-                this.vx = vx;
-                this.vy = vy;
-                this.life = 1.0;                // 生命值（1→0 淡出）
-                this.size = 2 + Math.random() * 3;
-            }
 
-            update() {
-                this.x += this.vx;
-                this.y += this.vy;
-                this.vy += 0.15;                // 粒子微重力
-                this.life -= 0.04;              // 逐渐消失
-            }
-
-            draw(ctx, cameraX) {
-                const sx = this.x - cameraX;
-                const alpha = Math.max(0, this.life);
-                ctx.fillStyle = `rgba(139, 90, 43, ${alpha * 0.7})`; // 棕色尘土
-                ctx.fillRect(sx, this.y, this.size, this.size);
-            }
-
-            get alive() {
-                return this.life > 0;
-            }
-        }
 
         // ==================== 马里奥角色类 ====================
         class Mario {
@@ -253,19 +225,9 @@
                 // ---- 蹲下/快速下落 ----
                 this.crouching = false;  // 是否按下下箭头键
 
-                // ---- 转身滑步 ----
-                this.skidding = false;
-                this.skidTimer = 0;
-                this.prevLeft = false;
-                this.prevRight = false;
-
                 // ---- 起跑预备动作 ----
                 this.anticipationTimer = 0;
                 this.wasIdle = true;       // 上一帧是否站立
-
-                // ---- 色彩闪烁/残影 ----
-                this.trail = [];           // [{x, y, facing, skidding}] 历史帧
-                this.flashTimer = 0;       // 闪烁计数器
             }
 
             update(input) {
@@ -274,9 +236,6 @@
                 const right = input.isDown('ArrowRight') || input.isDown('KeyD');
                 const jump = input.isDown('Space') || input.isDown('ArrowUp') || input.isDown('KeyW');
                 const down = input.isDown('ArrowDown') || input.isDown('KeyS');
-
-                // ----- 加速跑检测 -----
-                const sprinting = this.detectSprinting(input);
 
                 // ----- 蹲下/快速下落（下箭头）-----
                 if (down) {
@@ -293,59 +252,33 @@
                     this.crouching = false;
                 }
 
-                // ----- 转身滑步检测 -----
-                // 检测方向切换：上一帧按左，这一帧按右；或反过来
-                const switchedLeft = right && this.prevLeft && !this.prevRight;
-                const switchedRight = left && this.prevRight && !this.prevLeft;
-
-                if ((switchedLeft || switchedRight) && this.onGround && !this.crouching && Math.abs(this.vx) > 1) {
-                    this.skidding = true;
-                    this.skidTimer = SKID_DURATION;
-                }
-
-                // 在滑步期间减速
-                if (this.skidding && this.skidTimer > 0) {
-                    this.vx *= 0.75;          // 摩擦减速
-                    this.skidTimer--;
-                    if (this.skidTimer <= 0) {
-                        this.skidding = false;
-                        this.vx = 0;
-                    }
-                }
-
                 // ----- 水平移动（蹲下时禁止移动）-----
                 if (!this.crouching || !this.onGround) {
-                    if (!this.skidding || this.skidTimer <= 0) {
-                        const speed = sprinting ? MOVE_SPEED * 1.8 : MOVE_SPEED;
-                        if (left) {
-                            this.vx = -speed;
-                            this.facing = 'left';
-                            if (this.onGround) this.state = 'walking';
-                        } else if (right) {
-                            this.vx = speed;
-                            this.facing = 'right';
-                            if (this.onGround) this.state = 'walking';
-                        } else {
-                            this.vx = 0;
-                            if (this.onGround && !this.crouching) this.state = 'idle';
-                        }
+                    const speed = MOVE_SPEED;
+                    if (left) {
+                        this.vx = -speed;
+                        this.facing = 'left';
+                        if (this.onGround) this.state = 'walking';
+                    } else if (right) {
+                        this.vx = speed;
+                        this.facing = 'right';
+                        if (this.onGround) this.state = 'walking';
+                    } else {
+                        this.vx = 0;
+                        if (this.onGround && !this.crouching) this.state = 'idle';
                     }
                 }
 
                 // ----- 起跑预备检测（idle → walking 过渡）-----
-                if (this.wasIdle && this.state === 'walking' && this.anticipationTimer === 0 && !this.skidding) {
+                if (this.wasIdle && this.state === 'walking' && this.anticipationTimer === 0) {
                     this.anticipationTimer = ANTICIPATION_DURATION;
                 }
 
-                // ----- 跳跃（仅当站在地面且未滑步时允许起跳）-----
-                if (jump && this.onGround && !this.skidding) {
+                // ----- 跳跃（仅当站在地面允许起跳）-----
+                if (jump && this.onGround) {
                     this.vy = JUMP_FORCE;
                     this.onGround = false;
                     this.state = 'jumping';
-                    // 跳跃时保留部分水平速度（跑跳更远）
-                    if (sprinting) {
-                        this.vy *= 1.1; // 略高
-                    }
                 }
 
                 // ----- 应用重力 -----
@@ -379,7 +312,7 @@
                 // ----- 行走动画帧切换 -----
                 if (this.state === 'walking') {
                     this.animTimer++;
-                    const threshold = sprinting ? 4 : 8; // 加速跑时步伐更快
+                    const threshold = 8; // 行走时步伐阈值
                     if (this.animTimer > threshold) {
                         this.animTimer = 0;
                         this.animFrame = this.animFrame === 0 ? 1 : 0;
@@ -390,103 +323,25 @@
                 }
 
                 // ============ 起跑预备计时器 ============
-                if (this.anticipationTimer > 0 && this.state === 'walking') {
-                    this.anticipationTimer--;
-                }
-
-                // ============ 记录上一帧按键状态 ============
-                this.prevLeft = left;
-                this.prevRight = right;
-
-                // ============ 记录残影轨迹 ============
-                if ((this.state === 'walking' && sprinting) || this.skidding) {
-                    this.trail.push({
-                        x: this.x,
-                        y: this.y,
-                        facing: this.facing,
-                        skidding: this.skidding
-                    });
-                    if (this.trail.length > 5) this.trail.shift();
+                // 修复 bug：如果短按移动后停下，需重置起跑预备状态，避免拉伸状态持续
+                if (this.state === 'walking') {
+                    if (this.anticipationTimer > 0) {
+                        this.anticipationTimer--;
+                    }
                 } else {
-                    // 不加速时不记录新残影，但让旧残影逐渐减少
-                    if (this.trail.length > 0) this.trail.shift();
-                }
-
-                // ============ 闪烁计时器 ============
-                if (sprinting) {
-                    this.flashTimer++;
-                } else {
-                    this.flashTimer = Math.max(0, this.flashTimer - 2);
+                    this.anticipationTimer = 0;
                 }
 
                 // ============ 拉伸/挤压动画（Squash & Stretch）============
-                this.updateStretch(sprinting);
+                this.updateStretch();
 
                 // 更新 wasIdle
                 if (this.state !== 'walking') this.wasIdle = true;
                 else this.wasIdle = false;
             }
 
-            // 简单的双击加速检测
-            detectSprinting(input) {
-                const left = input.isDown('ArrowLeft') || input.isDown('KeyA');
-                const right = input.isDown('ArrowRight') || input.isDown('KeyD');
-                const currentDir = left ? 'left' : (right ? 'right' : '');
-
-                // 没有按方向键 → 退出加速
-                if (!currentDir) {
-                    this._isSprinting = false;
-                    this._walkFrameCount = 0;
-                    return false;
-                }
-                if (!this.onGround) return false;
-                if (this.crouching) return false;
-                if (this.skidding) return false;
-
-                // 初始化持久状态
-                if (this._isSprinting === undefined) this._isSprinting = false;
-                if (this._walkFrameCount === undefined) this._walkFrameCount = 0;
-                if (this._lastTapTime === undefined) this._lastTapTime = 0;
-                if (this._lastTapDir === undefined) this._lastTapDir = '';
-                if (this._tapCount === undefined) this._tapCount = 0;
-
-                // 持续行走帧数累计
-                if (this.state === 'walking') {
-                    this._walkFrameCount++;
-                } else {
-                    this._walkFrameCount = 0;
-                }
-
-                // 行走超过约 0.5 秒自动进入加速
-                if (this._walkFrameCount > 30) {
-                    this._isSprinting = true;
-                    return true;
-                }
-
-                // 双击检测：同方向短时间内连按两次
-                const now = performance.now();
-                if (currentDir && currentDir === this._lastTapDir && (now - this._lastTapTime) < 300) {
-                    this._tapCount++;
-                    if (this._tapCount >= 2) {
-                        this._tapCount = 0;
-                        this._isSprinting = true;
-                        return true;
-                    }
-                } else if (currentDir !== this._lastTapDir) {
-                    this._tapCount = 1;
-                }
-
-                this._lastTapDir = currentDir;
-                this._lastTapTime = now;
-
-                // 保持加速状态
-                if (this._isSprinting) return true;
-
-                return false;
-            }
-
             // 根据角色状态和速度计算拉伸/挤压变形
-            updateStretch(sprinting) {
+            updateStretch() {
                 // 检测着陆瞬间（上一帧在空中，这一帧落地）
                 const justLanded = !this.wasOnGround && this.onGround;
                 this.wasOnGround = this.onGround;
@@ -499,10 +354,6 @@
                     // 空中快速下落：略压缩
                     this.targetStretchX = 1.10;
                     this.targetStretchY = 0.85;
-                } else if (this.skidding) {
-                    // 转身滑步：后仰急停（水平压缩，垂直拉伸）
-                    this.targetStretchX = 0.88;
-                    this.targetStretchY = 1.12;
                 } else if (this.anticipationTimer > 3) {
                     // 起跑预备前半段：下压蓄力
                     this.targetStretchX = 1.18;
@@ -530,19 +381,13 @@
                         this.targetStretchY = 1.0;
                     }
                 } else if (this.state === 'walking') {
-                    if (sprinting) {
-                        // 加速跑前倾
-                        this.targetStretchX = 1.12;
-                        this.targetStretchY = 0.90;
+                    // 行走时：根据动画帧做微小的左右倾斜/拉伸
+                    if (this.animFrame === 0) {
+                        this.targetStretchX = 1.08;
+                        this.targetStretchY = 0.94;
                     } else {
-                        // 行走时：根据动画帧做微小的左右倾斜/拉伸
-                        if (this.animFrame === 0) {
-                            this.targetStretchX = 1.08;
-                            this.targetStretchY = 0.94;
-                        } else {
-                            this.targetStretchX = 0.94;
-                            this.targetStretchY = 1.06;
-                        }
+                        this.targetStretchX = 0.94;
+                        this.targetStretchY = 1.06;
                     }
                 } else {
                     // 站立时回归正常
@@ -552,77 +397,17 @@
 
                 // 使用不同的插值速度让变形有弹性感
                 const blendSpeed = (this.crouching && this.onGround) ? 0.25 :
-                                   (this.skidding ? 0.3 :
                                    (this.anticipationTimer > 0 ? 0.4 :
-                                   (justLanded ? 0.5 : (this.onGround ? 0.15 : 0.2))));
+                                   (justLanded ? 0.5 : (this.onGround ? 0.15 : 0.2)));
                 this.stretchX += (this.targetStretchX - this.stretchX) * blendSpeed;
                 this.stretchY += (this.targetStretchY - this.stretchY) * blendSpeed;
-            }
-
-            // 生成尘土粒子（由 Game 调用）
-            generateDust(particles) {
-                if (!this.onGround) return;
-
-                const sprinting = this._isSprinting;
-                const footY = this.y + this.height - 3;     // 脚底 Y
-                const facingDir = this.facing === 'right' ? 1 : -1;
-
-                if (this.skidding) {
-                    // 滑步时：大量粒子沿移动反方向飞溅
-                    if (Math.random() < 0.7) {
-                        const dir = this.vx > 0 ? -1 : 1;
-                        particles.push(new DustParticle(
-                            this.x + this.width / 2,
-                            footY,
-                            dir * (1.5 + Math.random() * 3),
-                            -(0.5 + Math.random() * 1.5)
-                        ));
-                    }
-                } else if (this.state === 'walking') {
-                    const rate = sprinting ? 0.4 : 0.15;
-                    if (Math.random() < rate) {
-                        // 粒子从脚后方向后飞出
-                        const behindX = this.x + this.width / 2 - facingDir * (4 + Math.random() * 6);
-                        particles.push(new DustParticle(
-                            behindX,
-                            footY,
-                            -facingDir * (0.5 + Math.random() * (sprinting ? 2.5 : 1.2)),
-                            -(0.3 + Math.random() * 1.0)
-                        ));
-                    }
-                }
             }
 
             draw(ctx, cameraX) {
                 const screenX = this.x - cameraX;
                 const screenY = this.y;
-                const sprinting = this._isSprinting;
 
                 ctx.save();
-
-                // ---- 绘制残影（加速跑/滑步时）----
-                for (let i = 0; i < this.trail.length; i++) {
-                    const t = this.trail[i];
-                    const tx = t.x - cameraX;
-                    const ty = t.y;
-                    const alpha = 0.08 + (i / this.trail.length) * 0.2;
-
-                    ctx.save();
-                    const tOriginX = tx + this.width / 2;
-                    const tOriginY = ty + this.height;
-                    ctx.globalAlpha = alpha;
-                    ctx.translate(tOriginX, tOriginY);
-                    // 残影使用当前的 stretch，略缩小
-                    ctx.scale(this.stretchX * 0.95, this.stretchY * 0.95);
-
-                    if (t.facing === 'left') {
-                        ctx.scale(-1, 1);
-                        this.drawBody(ctx, -this.width / 2, -this.height);
-                    } else {
-                        this.drawBody(ctx, -this.width / 2, -this.height);
-                    }
-                    ctx.restore();
-                }
 
                 // ---- 应用拉伸/挤压变形 ----
                 // 以角色底部中心为变形原点（保持脚部位置不动）
@@ -638,13 +423,6 @@
                     this.drawBody(ctx, -this.width / 2, -this.height);
                 } else {
                     this.drawBody(ctx, -this.width / 2, -this.height);
-                }
-
-                // ---- 加速跑闪烁效果 ----
-                if (sprinting && this.flashTimer > 0 && Math.floor(this.flashTimer / 12) % 3 === 0) {
-                    ctx.globalCompositeOperation = 'lighter';
-                    ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
-                    ctx.fillRect(-this.width / 2 - 2, -this.height - 2, this.width + 4, this.height + 4);
                 }
 
                 ctx.restore();
@@ -714,19 +492,6 @@
                     ctx.fillStyle = '#FFCC99';
                     ctx.fillRect(x + 1, y + 22, 3, 3);
                     ctx.fillRect(x + 26, y + 22, 3, 3);
-                } else if (this.skidding) {
-                    // 滑步时双腿张开撑地
-                    leftLegX = x + 6;
-                    rightLegX = x + 20;
-                    leftShoeX = x + 4;
-                    rightShoeX = x + 19;
-                    // 手臂前伸保持平衡
-                    ctx.fillStyle = '#E70012';
-                    ctx.fillRect(x + 1, y + 16, 4, 4);
-                    ctx.fillRect(x + 25, y + 16, 4, 4);
-                    ctx.fillStyle = '#FFCC99';
-                    ctx.fillRect(x - 1, y + 18, 3, 3);
-                    ctx.fillRect(x + 28, y + 18, 3, 3);
                 } else if (this.state === 'jumping') {
                     // 跳跃时双腿微曲并拢
                     leftLegX = x + 10;
@@ -783,9 +548,6 @@
                 // ==================== 学生可添加：关卡地图数据 ====================
                 // 示例：this.tileMap = new TileMap(level1Data);
                 this.tileMap = null;
-
-                // ---- 粒子系统 ----
-                this.particles = [];
             }
 
             start() {
@@ -801,17 +563,6 @@
                 this.mario.update(this.input);
                 this.camera.update(this.mario.x, this.mario.width);
                 this.background.update();
-
-                // ---- 粒子更新 ----
-                for (let i = this.particles.length - 1; i >= 0; i--) {
-                    this.particles[i].update();
-                    if (!this.particles[i].alive) {
-                        this.particles.splice(i, 1);
-                    }
-                }
-
-                // ---- 马里奥产生尘土 ----
-                this.mario.generateDust(this.particles);
 
                 // ==================== 学生可添加：敌人更新逻辑 ====================
                 // this.enemies.forEach(enemy => enemy.update());
@@ -832,10 +583,7 @@
                 // 2. 绘制地面（绿色草坪 + 棕色泥土）
                 this.drawGround(this.ctx, this.camera.x);
 
-                // 3. 绘制尘土粒子（在马里奥之前）
-                this.particles.forEach(p => p.draw(this.ctx, this.camera.x));
-
-                // 4. 绘制马里奥
+                // 3. 绘制马里奥
                 this.mario.draw(this.ctx, this.camera.x);
 
                 // ==================== 学生可添加：绘制敌人 ====================
@@ -886,7 +634,7 @@
         window.addEventListener('DOMContentLoaded', () => {
             const game = new Game();
             game.start();
-            console.log('马里奥教学原型已启动！双击方向键加速跑，方向键快速切换触发滑步。');
+            console.log('马里奥教学原型已启动！');
         });
     </script>
 </body>
