@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -16,13 +17,16 @@
             min-height: 100vh;
             overflow: hidden;
         }
+
         canvas {
             border: 4px solid #333;
             background-color: #5C94FC;
-            image-rendering: pixelated; /* 保持像素风格锐利 */
+            image-rendering: pixelated;
+            /* 保持像素风格锐利 */
         }
     </style>
 </head>
+
 <body>
     <!-- 游戏画布：固定尺寸 800x500 -->
     <canvas id="gameCanvas" width="800" height="500"></canvas>
@@ -49,7 +53,7 @@
                 this.keys = {};
                 window.addEventListener('keydown', (e) => {
                     // 阻止方向键和空格键滚动页面
-                    if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) {
+                    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
                         e.preventDefault();
                     }
                     this.keys[e.code] = true;
@@ -215,12 +219,14 @@
                 this.animFrame = 0;    // 行走动画帧（0或1）
                 this.animTimer = 0;    // 动画计时器
 
-                // ---- 拉伸/挤压变形（Squash & Stretch）----
-                this.stretchX = 1.0;   // 水平拉伸系数
-                this.stretchY = 1.0;   // 垂直拉伸系数
-                this.targetStretchX = 1.0; // 目标水平拉伸
-                this.targetStretchY = 1.0; // 目标垂直拉伸
-                this.wasOnGround = true;   // 上一帧是否在地面（用于检测着陆瞬间）
+                // ---- Q弹物理变量（Spring-Damper）----
+                this.springK = 0.15;           // 弹性系数 (Stiffness)
+                this.springDamping = 0.08;     // 阻尼系数 (Damping)
+                this.springVelocityY = 0.0;    // 形变速度
+                this.stretchX = 1.0;           // 当前水平拉伸
+                this.stretchY = 1.0;           // 当前垂直拉伸
+                this.targetStretchY = 1.0;     // 目标垂直拉伸（弹簧平衡点）
+                this.wasOnGround = true;       // 上一帧是否在地面
 
                 // ---- 蹲下/快速下落 ----
                 this.crouching = false;  // 是否按下下箭头键
@@ -293,6 +299,9 @@
                     this.vy = JUMP_FORCE;
                     this.onGround = false;
                     this.state = 'jumping';
+                    // 起跳瞬间：应用压扁冲量
+                    this.stretchY = 0.8;
+                    this.springVelocityY = 0;
                 }
 
                 // ----- 应用重力 -----
@@ -370,56 +379,36 @@
                 this.wasOnGround = this.onGround;
 
                 if (this.crouching && this.onGround) {
-                    // 地面蹲下：明显压扁（水平拉伸，垂直大幅压缩）
-                    this.targetStretchX = 1.35;
                     this.targetStretchY = 0.65;
-                } else if (this.crouching && !this.onGround) {
-                    // 空中快速下落：略压缩
-                    this.targetStretchX = 1.10;
-                    this.targetStretchY = 0.85;
                 } else if (this.anticipationTimer > 3) {
-                    // 起跑预备前半段：下压蓄力
-                    this.targetStretchX = 1.18;
                     this.targetStretchY = 0.78;
                 } else if (this.anticipationTimer > 0) {
-                    // 起跑预备后半段：弹起前冲
-                    this.targetStretchX = 0.82;
                     this.targetStretchY = 1.22;
-                } else if (justLanded) {
-                    // 着陆瞬间：压扁（水平拉伸，垂直压缩）
-                    this.targetStretchX = 1.35;
-                    this.targetStretchY = 0.65;
-                } else if (this.state === 'jumping') {
-                    if (this.vy < -3) {
-                        // 上升阶段：向上拉伸（垂直拉长，水平收缩）
-                        this.targetStretchX = 0.75;
-                        this.targetStretchY = 1.30;
-                    } else if (this.vy > 3) {
-                        // 下落阶段：略拉伸（水平扩张，垂直略缩）
-                        this.targetStretchX = 1.15;
-                        this.targetStretchY = 0.85;
-                    } else {
-                        // 跳跃顶点附近：正常
-                        this.targetStretchX = 1.0;
-                        this.targetStretchY = 1.0;
-                    }
+                } else if (!this.onGround) {
+                    // 空中状态：垂直拉伸量与垂直速度实时挂钩
+                    // 上升或坠落越快，拉伸越长；顶点速度为 0 时自然恢复 1.0
+                    this.targetStretchY = 1.0 + Math.abs(this.vy) * 0.025;
                 } else if (this.state === 'walking') {
-                    // 纯形变弹性律动：使用行走形变累加器产生高频微幅弹性震荡
                     const pulse = Math.sin(this.walkCycle || 0) * 0.06; // 6% 的微幅震荡
-                    this.targetStretchX = 1.0 + pulse;
                     this.targetStretchY = 1.0 - pulse;
                 } else {
-                    // 站立时回归正常
-                    this.targetStretchX = 1.0;
                     this.targetStretchY = 1.0;
                 }
 
-                // 使用不同的插值速度让变形有弹性感
-                const blendSpeed = (this.crouching && this.onGround) ? 0.25 :
-                                   (this.anticipationTimer > 0 ? 0.4 :
-                                   (justLanded ? 0.5 : (this.onGround ? 0.15 : 0.2)));
-                this.stretchX += (this.targetStretchX - this.stretchX) * blendSpeed;
-                this.stretchY += (this.targetStretchY - this.stretchY) * blendSpeed;
+                // 着陆瞬间冲量：给垂直缩放一个强烈的挤压值
+                if (justLanded) {
+                    this.stretchY = 0.6;
+                    this.springVelocityY = 0;
+                }
+
+                // 弹簧阻尼物理模拟 (Spring-Damper Simulation)
+                const forceY = -this.springK * (this.stretchY - this.targetStretchY);
+                this.springVelocityY += forceY;
+                this.springVelocityY *= (1.0 - this.springDamping);
+                this.stretchY += this.springVelocityY;
+
+                // 保持体积平衡：X 轴与 Y 轴缩放互补
+                this.stretchX = 2.0 - this.stretchY;
             }
 
             draw(ctx, cameraX) {
@@ -434,6 +423,11 @@
                 const originY = screenY + this.height;
 
                 ctx.translate(originX, originY);
+
+                // 应用速度倾斜 (Velocity Skewing)：让角色随速度自然前倾
+                const skewX = -(this.vx / MOVE_SPEED) * 0.08;
+                ctx.transform(1, 0, skewX, 1, 0, 0);
+
                 ctx.scale(this.stretchX, this.stretchY);
 
                 if (this.facing === 'left') {
@@ -525,12 +519,12 @@
                     ctx.fillRect(x + 0, y + 10, 3, 4);
                     ctx.fillRect(x + 27, y + 10, 3, 4);
                 } else if (this.state === 'walking') {
-                    // 行走动画：双腿交替前后摆动
-                    const offset = this.animFrame === 0 ? 3 : -3;
-                    leftLegX = x + 8 + offset;
-                    rightLegX = x + 16 - offset;
-                    leftShoeX = x + 7 + offset;
-                    rightShoeX = x + 15 - offset;
+                    // 行走动画：修复像素错位，采用对称摆动逻辑
+                    const swing = this.animFrame === 0 ? 2 : -2;
+                    leftLegX = x + 9 + swing;
+                    rightLegX = x + 17 - swing;
+                    leftShoeX = x + 8 + swing;
+                    rightShoeX = x + 16 - swing;
                 }
 
                 // 绘制腿（蓝色裤子）
@@ -657,4 +651,5 @@
         });
     </script>
 </body>
+
 </html>
