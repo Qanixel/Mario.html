@@ -1,0 +1,893 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>超级马里奥教学原型 - 基础移动与场景</title>
+    <style>
+        /* ==================== 学生可修改：页面样式 ==================== */
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #1a1a1a;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            overflow: hidden;
+        }
+        canvas {
+            border: 4px solid #333;
+            background-color: #5C94FC;
+            image-rendering: pixelated; /* 保持像素风格锐利 */
+        }
+    </style>
+</head>
+<body>
+    <!-- 游戏画布：固定尺寸 800x500 -->
+    <canvas id="gameCanvas" width="800" height="500"></canvas>
+
+    <script>
+        // ==================== 学生可修改：游戏核心参数 ====================
+        const CANVAS_WIDTH = 800;
+        const CANVAS_HEIGHT = 500;
+        const WORLD_WIDTH = 3000;      // 世界总宽度（卷轴范围）
+        const GROUND_Y = 400;          // 地面Y坐标（马里奥站立的平面）
+        const GRAVITY = 0.6;           // 重力加速度（像素/帧²）
+        const MOVE_SPEED = 3.5;        // 马里奥左右移动速度
+        const JUMP_FORCE = -12;        // 起跳初速度（负Y方向）
+        const MARIO_WIDTH = 30;
+        const MARIO_HEIGHT = 40;
+
+        // ---- 动画常量 ----
+        const SKID_DURATION = 7;       // 滑步持续帧数
+        const ANTICIPATION_DURATION = 6; // 起跑预备帧数
+
+        // ==================== 输入处理类 ====================
+        class InputHandler {
+            constructor() {
+                this.keys = {};
+                window.addEventListener('keydown', (e) => {
+                    // 阻止方向键和空格键滚动页面
+                    if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) {
+                        e.preventDefault();
+                    }
+                    this.keys[e.code] = true;
+                });
+                window.addEventListener('keyup', (e) => {
+                    this.keys[e.code] = false;
+                });
+            }
+            isDown(code) {
+                return !!this.keys[code];
+            }
+        }
+
+        // ==================== 相机（镜头）类 ====================
+        class Camera {
+            constructor() {
+                this.x = 0;
+            }
+            update(targetX, targetWidth) {
+                // 目标：让马里奥位于屏幕中央
+                let targetCameraX = targetX - CANVAS_WIDTH / 2 + targetWidth / 2;
+                // 平滑跟随（线性插值，系数0.1）
+                this.x += (targetCameraX - this.x) * 0.1;
+                // 限制相机不超出世界边界（防止显示空白区域）
+                this.x = Math.max(0, Math.min(this.x, WORLD_WIDTH - CANVAS_WIDTH));
+            }
+        }
+
+        // ==================== 云朵类（背景动态元素） ====================
+        class Cloud {
+            constructor(x, y, scale, speed) {
+                this.x = x;          // 世界坐标X
+                this.y = y;          // 屏幕坐标Y（云朵不随地面滚动）
+                this.scale = scale;  // 大小缩放
+                this.speed = speed;  // 自动向左飘动的速度
+            }
+            update() {
+                this.x -= this.speed;
+                // 当云朵完全飘出左边界后，从右侧重新进入
+                if (this.x < -150) {
+                    this.x = WORLD_WIDTH + 150 + Math.random() * 200;
+                }
+            }
+            draw(ctx, cameraX) {
+                // 云朵使用极慢的视差，营造极远距离感
+                const parallax = 0.05;
+                const px = this.x - cameraX * parallax;
+                const py = this.y;
+                const s = this.scale;
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+                ctx.beginPath();
+                ctx.arc(px, py, 20 * s, 0, Math.PI * 2);
+                ctx.arc(px + 25 * s, py - 10 * s, 28 * s, 0, Math.PI * 2);
+                ctx.arc(px + 50 * s, py, 22 * s, 0, Math.PI * 2);
+                ctx.arc(px + 25 * s, py + 8 * s, 20 * s, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        // ==================== 背景管理类（视差滚动核心） ====================
+        class Background {
+            constructor() {
+                this.clouds = [];
+                // 初始化若干朵云，随机分布在世界中
+                for (let i = 0; i < 10; i++) {
+                    this.clouds.push(new Cloud(
+                        Math.random() * WORLD_WIDTH,
+                        20 + Math.random() * 120,
+                        0.6 + Math.random() * 0.8,
+                        0.15 + Math.random() * 0.25
+                    ));
+                }
+            }
+            update() {
+                this.clouds.forEach(cloud => cloud.update());
+            }
+            draw(ctx, cameraX) {
+                // ---- 第1层：天空（固定，视差0）----
+                const skyGradient = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
+                skyGradient.addColorStop(0, '#5C94FC');   // 马里奥经典天蓝色
+                skyGradient.addColorStop(1, '#B3D9FF');   // 接近地平线处更亮
+                ctx.fillStyle = skyGradient;
+                ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+                // ---- 第2层：远山（慢速视差，0.15倍）----
+                this.drawMountains(ctx, cameraX);
+
+                // ---- 第3层：云朵（自动移动+微视差）----
+                this.clouds.forEach(cloud => cloud.draw(ctx, cameraX));
+
+                // ---- 第4层：中景山丘（中速视差，0.4倍）----
+                this.drawHills(ctx, cameraX);
+
+                // ---- 第5层：近景灌木丛（较快速视差，0.7倍）----
+                this.drawBushes(ctx, cameraX);
+            }
+
+            drawMountains(ctx, cameraX) {
+                const parallax = 0.15;
+                const spacing = 800;
+                const offsetX = -(cameraX * parallax) % spacing;
+                ctx.fillStyle = '#1B5E20'; // 深绿色远山
+                ctx.beginPath();
+                // 绘制多座山峰，覆盖整个画布及左右缓冲区域
+                for (let i = -1; i < 5; i++) {
+                    const bx = i * spacing + offsetX;
+                    ctx.moveTo(bx, GROUND_Y);
+                    ctx.lineTo(bx + 150, 220);
+                    ctx.lineTo(bx + 300, 280);
+                    ctx.lineTo(bx + 450, 200);
+                    ctx.lineTo(bx + 600, 260);
+                    ctx.lineTo(bx + 800, GROUND_Y);
+                }
+                ctx.fill();
+            }
+
+            drawHills(ctx, cameraX) {
+                const parallax = 0.4;
+                const spacing = 400;
+                const offsetX = -(cameraX * parallax) % spacing;
+                ctx.fillStyle = '#4CAF50'; // 亮绿色丘陵
+                for (let i = -1; i < 5; i++) {
+                    const bx = i * spacing + offsetX;
+                    ctx.beginPath();
+                    ctx.moveTo(bx, GROUND_Y);
+                    ctx.quadraticCurveTo(bx + 80, GROUND_Y - 90, bx + 160, GROUND_Y - 40);
+                    ctx.quadraticCurveTo(bx + 240, GROUND_Y - 80, bx + 320, GROUND_Y - 20);
+                    ctx.quadraticCurveTo(bx + 360, GROUND_Y, bx + 400, GROUND_Y);
+                    ctx.fill();
+                }
+            }
+
+            drawBushes(ctx, cameraX) {
+                const parallax = 0.7;
+                const spacing = 250;
+                const offsetX = -(cameraX * parallax) % spacing;
+                ctx.fillStyle = '#388E3C'; // 深绿色灌木
+                for (let i = -1; i < 7; i++) {
+                    const bx = i * spacing + offsetX;
+                    ctx.beginPath();
+                    ctx.arc(bx + 30, GROUND_Y, 22, Math.PI, 0);
+                    ctx.arc(bx + 60, GROUND_Y, 28, Math.PI, 0);
+                    ctx.arc(bx + 90, GROUND_Y, 20, Math.PI, 0);
+                    ctx.fill();
+                }
+            }
+        }
+
+        // ==================== 尘土粒子类 ====================
+        class DustParticle {
+            constructor(x, y, vx, vy) {
+                this.x = x;
+                this.y = y;
+                this.vx = vx;
+                this.vy = vy;
+                this.life = 1.0;                // 生命值（1→0 淡出）
+                this.size = 2 + Math.random() * 3;
+            }
+
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.vy += 0.15;                // 粒子微重力
+                this.life -= 0.04;              // 逐渐消失
+            }
+
+            draw(ctx, cameraX) {
+                const sx = this.x - cameraX;
+                const alpha = Math.max(0, this.life);
+                ctx.fillStyle = `rgba(139, 90, 43, ${alpha * 0.7})`; // 棕色尘土
+                ctx.fillRect(sx, this.y, this.size, this.size);
+            }
+
+            get alive() {
+                return this.life > 0;
+            }
+        }
+
+        // ==================== 马里奥角色类 ====================
+        class Mario {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.width = MARIO_WIDTH;
+                this.height = MARIO_HEIGHT;
+                this.vx = 0;        // 水平速度
+                this.vy = 0;        // 垂直速度
+                this.facing = 'right'; // 朝向：'left' 或 'right'
+                this.state = 'idle';   // 状态：'idle'站立, 'walking'行走, 'jumping'跳跃
+                this.onGround = false;
+                this.animFrame = 0;    // 行走动画帧（0或1）
+                this.animTimer = 0;    // 动画计时器
+
+                // ---- 拉伸/挤压变形（Squash & Stretch）----
+                this.stretchX = 1.0;   // 水平拉伸系数
+                this.stretchY = 1.0;   // 垂直拉伸系数
+                this.targetStretchX = 1.0; // 目标水平拉伸
+                this.targetStretchY = 1.0; // 目标垂直拉伸
+                this.wasOnGround = true;   // 上一帧是否在地面（用于检测着陆瞬间）
+
+                // ---- 蹲下/快速下落 ----
+                this.crouching = false;  // 是否按下下箭头键
+
+                // ---- 转身滑步 ----
+                this.skidding = false;
+                this.skidTimer = 0;
+                this.prevLeft = false;
+                this.prevRight = false;
+
+                // ---- 起跑预备动作 ----
+                this.anticipationTimer = 0;
+                this.wasIdle = true;       // 上一帧是否站立
+
+                // ---- 色彩闪烁/残影 ----
+                this.trail = [];           // [{x, y, facing, skidding}] 历史帧
+                this.flashTimer = 0;       // 闪烁计数器
+            }
+
+            update(input) {
+                // ----- 读取键盘输入 -----
+                const left = input.isDown('ArrowLeft') || input.isDown('KeyA');
+                const right = input.isDown('ArrowRight') || input.isDown('KeyD');
+                const jump = input.isDown('Space') || input.isDown('ArrowUp') || input.isDown('KeyW');
+                const down = input.isDown('ArrowDown') || input.isDown('KeyS');
+
+                // ----- 加速跑检测 -----
+                const sprinting = this.detectSprinting(input);
+
+                // ----- 蹲下/快速下落（下箭头）-----
+                if (down) {
+                    this.crouching = true;
+                    if (this.onGround) {
+                        // 地面蹲下：禁止移动，压扁变形
+                        this.vx = 0;
+                        this.state = 'idle';
+                    } else {
+                        // 空中快速下落：施加额外下坠力
+                        this.vy += GRAVITY * 1.5;
+                    }
+                } else {
+                    this.crouching = false;
+                }
+
+                // ----- 转身滑步检测 -----
+                // 检测方向切换：上一帧按左，这一帧按右；或反过来
+                const switchedLeft = right && this.prevLeft && !this.prevRight;
+                const switchedRight = left && this.prevRight && !this.prevLeft;
+
+                if ((switchedLeft || switchedRight) && this.onGround && !this.crouching && Math.abs(this.vx) > 1) {
+                    this.skidding = true;
+                    this.skidTimer = SKID_DURATION;
+                }
+
+                // 在滑步期间减速
+                if (this.skidding && this.skidTimer > 0) {
+                    this.vx *= 0.75;          // 摩擦减速
+                    this.skidTimer--;
+                    if (this.skidTimer <= 0) {
+                        this.skidding = false;
+                        this.vx = 0;
+                    }
+                }
+
+                // ----- 水平移动（蹲下时禁止移动）-----
+                if (!this.crouching || !this.onGround) {
+                    if (!this.skidding || this.skidTimer <= 0) {
+                        const speed = sprinting ? MOVE_SPEED * 1.8 : MOVE_SPEED;
+                        if (left) {
+                            this.vx = -speed;
+                            this.facing = 'left';
+                            if (this.onGround) this.state = 'walking';
+                        } else if (right) {
+                            this.vx = speed;
+                            this.facing = 'right';
+                            if (this.onGround) this.state = 'walking';
+                        } else {
+                            this.vx = 0;
+                            if (this.onGround && !this.crouching) this.state = 'idle';
+                        }
+                    }
+                }
+
+                // ----- 起跑预备检测（idle → walking 过渡）-----
+                if (this.wasIdle && this.state === 'walking' && this.anticipationTimer === 0 && !this.skidding) {
+                    this.anticipationTimer = ANTICIPATION_DURATION;
+                }
+
+                // ----- 跳跃（仅当站在地面且未滑步时允许起跳）-----
+                if (jump && this.onGround && !this.skidding) {
+                    this.vy = JUMP_FORCE;
+                    this.onGround = false;
+                    this.state = 'jumping';
+                    // 跳跃时保留部分水平速度（跑跳更远）
+                    if (sprinting) {
+                        this.vy *= 1.1; // 略高
+                    }
+                }
+
+                // ----- 应用重力 -----
+                this.vy += GRAVITY;
+
+                // ----- 更新位置 -----
+                this.x += this.vx;
+                this.y += this.vy;
+
+                // ----- 地面碰撞检测 -----
+                const groundTop = GROUND_Y - this.height;
+                if (this.y >= groundTop) {
+                    this.y = groundTop;
+                    this.vy = 0;
+                    // 着陆后根据水平速度切换状态
+                    if (!this.onGround) {
+                        this.onGround = true;
+                        this.state = (this.vx !== 0) ? 'walking' : 'idle';
+                    }
+                } else {
+                    this.onGround = false;
+                    // 如果不在地面且不是跳跃状态，强制设为跳跃
+                    if (this.state !== 'jumping') {
+                        this.state = 'jumping';
+                    }
+                }
+
+                // ----- 限制在世界边界内 -----
+                this.x = Math.max(0, Math.min(this.x, WORLD_WIDTH - this.width));
+
+                // ----- 行走动画帧切换 -----
+                if (this.state === 'walking') {
+                    this.animTimer++;
+                    const threshold = sprinting ? 4 : 8; // 加速跑时步伐更快
+                    if (this.animTimer > threshold) {
+                        this.animTimer = 0;
+                        this.animFrame = this.animFrame === 0 ? 1 : 0;
+                    }
+                } else {
+                    this.animFrame = 0;
+                    this.animTimer = 0;
+                }
+
+                // ============ 起跑预备计时器 ============
+                if (this.anticipationTimer > 0 && this.state === 'walking') {
+                    this.anticipationTimer--;
+                }
+
+                // ============ 记录上一帧按键状态 ============
+                this.prevLeft = left;
+                this.prevRight = right;
+
+                // ============ 记录残影轨迹 ============
+                if ((this.state === 'walking' && sprinting) || this.skidding) {
+                    this.trail.push({
+                        x: this.x,
+                        y: this.y,
+                        facing: this.facing,
+                        skidding: this.skidding
+                    });
+                    if (this.trail.length > 5) this.trail.shift();
+                } else {
+                    // 不加速时不记录新残影，但让旧残影逐渐减少
+                    if (this.trail.length > 0) this.trail.shift();
+                }
+
+                // ============ 闪烁计时器 ============
+                if (sprinting) {
+                    this.flashTimer++;
+                } else {
+                    this.flashTimer = Math.max(0, this.flashTimer - 2);
+                }
+
+                // ============ 拉伸/挤压动画（Squash & Stretch）============
+                this.updateStretch(sprinting);
+
+                // 更新 wasIdle
+                if (this.state !== 'walking') this.wasIdle = true;
+                else this.wasIdle = false;
+            }
+
+            // 简单的双击加速检测
+            detectSprinting(input) {
+                const left = input.isDown('ArrowLeft') || input.isDown('KeyA');
+                const right = input.isDown('ArrowRight') || input.isDown('KeyD');
+                const currentDir = left ? 'left' : (right ? 'right' : '');
+
+                // 没有按方向键 → 退出加速
+                if (!currentDir) {
+                    this._isSprinting = false;
+                    this._walkFrameCount = 0;
+                    return false;
+                }
+                if (!this.onGround) return false;
+                if (this.crouching) return false;
+                if (this.skidding) return false;
+
+                // 初始化持久状态
+                if (this._isSprinting === undefined) this._isSprinting = false;
+                if (this._walkFrameCount === undefined) this._walkFrameCount = 0;
+                if (this._lastTapTime === undefined) this._lastTapTime = 0;
+                if (this._lastTapDir === undefined) this._lastTapDir = '';
+                if (this._tapCount === undefined) this._tapCount = 0;
+
+                // 持续行走帧数累计
+                if (this.state === 'walking') {
+                    this._walkFrameCount++;
+                } else {
+                    this._walkFrameCount = 0;
+                }
+
+                // 行走超过约 0.5 秒自动进入加速
+                if (this._walkFrameCount > 30) {
+                    this._isSprinting = true;
+                    return true;
+                }
+
+                // 双击检测：同方向短时间内连按两次
+                const now = performance.now();
+                if (currentDir && currentDir === this._lastTapDir && (now - this._lastTapTime) < 300) {
+                    this._tapCount++;
+                    if (this._tapCount >= 2) {
+                        this._tapCount = 0;
+                        this._isSprinting = true;
+                        return true;
+                    }
+                } else if (currentDir !== this._lastTapDir) {
+                    this._tapCount = 1;
+                }
+
+                this._lastTapDir = currentDir;
+                this._lastTapTime = now;
+
+                // 保持加速状态
+                if (this._isSprinting) return true;
+
+                return false;
+            }
+
+            // 根据角色状态和速度计算拉伸/挤压变形
+            updateStretch(sprinting) {
+                // 检测着陆瞬间（上一帧在空中，这一帧落地）
+                const justLanded = !this.wasOnGround && this.onGround;
+                this.wasOnGround = this.onGround;
+
+                if (this.crouching && this.onGround) {
+                    // 地面蹲下：明显压扁（水平拉伸，垂直大幅压缩）
+                    this.targetStretchX = 1.35;
+                    this.targetStretchY = 0.65;
+                } else if (this.crouching && !this.onGround) {
+                    // 空中快速下落：略压缩
+                    this.targetStretchX = 1.10;
+                    this.targetStretchY = 0.85;
+                } else if (this.skidding) {
+                    // 转身滑步：后仰急停（水平压缩，垂直拉伸）
+                    this.targetStretchX = 0.88;
+                    this.targetStretchY = 1.12;
+                } else if (this.anticipationTimer > 3) {
+                    // 起跑预备前半段：下压蓄力
+                    this.targetStretchX = 1.18;
+                    this.targetStretchY = 0.78;
+                } else if (this.anticipationTimer > 0) {
+                    // 起跑预备后半段：弹起前冲
+                    this.targetStretchX = 0.82;
+                    this.targetStretchY = 1.22;
+                } else if (justLanded) {
+                    // 着陆瞬间：压扁（水平拉伸，垂直压缩）
+                    this.targetStretchX = 1.35;
+                    this.targetStretchY = 0.65;
+                } else if (this.state === 'jumping') {
+                    if (this.vy < -3) {
+                        // 上升阶段：向上拉伸（垂直拉长，水平收缩）
+                        this.targetStretchX = 0.75;
+                        this.targetStretchY = 1.30;
+                    } else if (this.vy > 3) {
+                        // 下落阶段：略拉伸（水平扩张，垂直略缩）
+                        this.targetStretchX = 1.15;
+                        this.targetStretchY = 0.85;
+                    } else {
+                        // 跳跃顶点附近：正常
+                        this.targetStretchX = 1.0;
+                        this.targetStretchY = 1.0;
+                    }
+                } else if (this.state === 'walking') {
+                    if (sprinting) {
+                        // 加速跑前倾
+                        this.targetStretchX = 1.12;
+                        this.targetStretchY = 0.90;
+                    } else {
+                        // 行走时：根据动画帧做微小的左右倾斜/拉伸
+                        if (this.animFrame === 0) {
+                            this.targetStretchX = 1.08;
+                            this.targetStretchY = 0.94;
+                        } else {
+                            this.targetStretchX = 0.94;
+                            this.targetStretchY = 1.06;
+                        }
+                    }
+                } else {
+                    // 站立时回归正常
+                    this.targetStretchX = 1.0;
+                    this.targetStretchY = 1.0;
+                }
+
+                // 使用不同的插值速度让变形有弹性感
+                const blendSpeed = (this.crouching && this.onGround) ? 0.25 :
+                                   (this.skidding ? 0.3 :
+                                   (this.anticipationTimer > 0 ? 0.4 :
+                                   (justLanded ? 0.5 : (this.onGround ? 0.15 : 0.2))));
+                this.stretchX += (this.targetStretchX - this.stretchX) * blendSpeed;
+                this.stretchY += (this.targetStretchY - this.stretchY) * blendSpeed;
+            }
+
+            // 生成尘土粒子（由 Game 调用）
+            generateDust(particles) {
+                if (!this.onGround) return;
+
+                const sprinting = this._isSprinting;
+                const footY = this.y + this.height - 3;     // 脚底 Y
+                const facingDir = this.facing === 'right' ? 1 : -1;
+
+                if (this.skidding) {
+                    // 滑步时：大量粒子沿移动反方向飞溅
+                    if (Math.random() < 0.7) {
+                        const dir = this.vx > 0 ? -1 : 1;
+                        particles.push(new DustParticle(
+                            this.x + this.width / 2,
+                            footY,
+                            dir * (1.5 + Math.random() * 3),
+                            -(0.5 + Math.random() * 1.5)
+                        ));
+                    }
+                } else if (this.state === 'walking') {
+                    const rate = sprinting ? 0.4 : 0.15;
+                    if (Math.random() < rate) {
+                        // 粒子从脚后方向后飞出
+                        const behindX = this.x + this.width / 2 - facingDir * (4 + Math.random() * 6);
+                        particles.push(new DustParticle(
+                            behindX,
+                            footY,
+                            -facingDir * (0.5 + Math.random() * (sprinting ? 2.5 : 1.2)),
+                            -(0.3 + Math.random() * 1.0)
+                        ));
+                    }
+                }
+            }
+
+            draw(ctx, cameraX) {
+                const screenX = this.x - cameraX;
+                const screenY = this.y;
+                const sprinting = this._isSprinting;
+
+                ctx.save();
+
+                // ---- 绘制残影（加速跑/滑步时）----
+                for (let i = 0; i < this.trail.length; i++) {
+                    const t = this.trail[i];
+                    const tx = t.x - cameraX;
+                    const ty = t.y;
+                    const alpha = 0.08 + (i / this.trail.length) * 0.2;
+
+                    ctx.save();
+                    const tOriginX = tx + this.width / 2;
+                    const tOriginY = ty + this.height;
+                    ctx.globalAlpha = alpha;
+                    ctx.translate(tOriginX, tOriginY);
+                    // 残影使用当前的 stretch，略缩小
+                    ctx.scale(this.stretchX * 0.95, this.stretchY * 0.95);
+
+                    if (t.facing === 'left') {
+                        ctx.scale(-1, 1);
+                        this.drawBody(ctx, -this.width / 2, -this.height);
+                    } else {
+                        this.drawBody(ctx, -this.width / 2, -this.height);
+                    }
+                    ctx.restore();
+                }
+
+                // ---- 应用拉伸/挤压变形 ----
+                // 以角色底部中心为变形原点（保持脚部位置不动）
+                const originX = screenX + this.width / 2;
+                const originY = screenY + this.height;
+
+                ctx.translate(originX, originY);
+                ctx.scale(this.stretchX, this.stretchY);
+
+                if (this.facing === 'left') {
+                    // 水平翻转绘制
+                    ctx.scale(-1, 1);
+                    this.drawBody(ctx, -this.width / 2, -this.height);
+                } else {
+                    this.drawBody(ctx, -this.width / 2, -this.height);
+                }
+
+                // ---- 加速跑闪烁效果 ----
+                if (sprinting && this.flashTimer > 0 && Math.floor(this.flashTimer / 12) % 3 === 0) {
+                    ctx.globalCompositeOperation = 'lighter';
+                    ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+                    ctx.fillRect(-this.width / 2 - 2, -this.height - 2, this.width + 4, this.height + 4);
+                }
+
+                ctx.restore();
+            }
+
+            // 用基本几何色块绘制像素风格马里奥
+            drawBody(ctx, x, y) {
+                // === 帽子（红色 #E70012）===
+                ctx.fillStyle = '#E70012';
+                ctx.fillRect(x + 7, y + 0, 16, 5);   // 帽顶
+                ctx.fillRect(x + 5, y + 4, 20, 3);   // 帽檐主体
+                ctx.fillRect(x + 3, y + 5, 3, 3);    // 左帽檐翘起
+                ctx.fillRect(x + 22, y + 5, 3, 3);   // 右帽檐翘起
+
+                // === 脸部（肤色 #FFCC99）===
+                ctx.fillStyle = '#FFCC99';
+                ctx.fillRect(x + 6, y + 7, 17, 9);   // 脸主体
+                ctx.fillRect(x + 21, y + 10, 5, 5);  // 大鼻子
+                ctx.fillRect(x + 4, y + 9, 3, 5);    // 耳朵
+
+                // === 眼睛（黑色）===
+                ctx.fillStyle = '#000000';
+                ctx.fillRect(x + 17, y + 8, 3, 4);
+
+                // === 胡子（深褐色）===
+                ctx.fillStyle = '#2d1810';
+                ctx.fillRect(x + 16, y + 12, 9, 3);
+                ctx.fillRect(x + 18, y + 14, 5, 2);
+
+                // === 身体上衣（红色）===
+                ctx.fillStyle = '#E70012';
+                ctx.fillRect(x + 7, y + 16, 16, 7);
+
+                // === 背带裤（蓝色 #0045AD）===
+                ctx.fillStyle = '#0045AD';
+                ctx.fillRect(x + 8, y + 22, 14, 10); // 裤子主体
+                ctx.fillRect(x + 9, y + 16, 3, 7);   // 左背带
+                ctx.fillRect(x + 18, y + 16, 3, 7);  // 右背带
+
+                // === 背带纽扣（金色）===
+                ctx.fillStyle = '#FFD700';
+                ctx.fillRect(x + 10, y + 22, 2, 2);
+                ctx.fillRect(x + 18, y + 22, 2, 2);
+
+                // === 手臂（红袖子 + 肤色手）===
+                ctx.fillStyle = '#E70012';
+                ctx.fillRect(x + 3, y + 17, 4, 4);   // 左袖
+                ctx.fillRect(x + 23, y + 17, 4, 4);  // 右袖
+                ctx.fillStyle = '#FFCC99';
+                ctx.fillRect(x + 1, y + 19, 3, 3);   // 左手
+                ctx.fillRect(x + 26, y + 19, 3, 3);  // 右手
+
+                // === 腿部与鞋子（根据状态变化）===
+                let leftLegX = x + 9, rightLegX = x + 17;
+                let leftShoeX = x + 8, rightShoeX = x + 16;
+
+                if (this.crouching && this.onGround) {
+                    // 蹲下时：腿部缩回，鞋子更靠近身体
+                    leftLegX = x + 8;
+                    rightLegX = x + 18;
+                    leftShoeX = x + 7;
+                    rightShoeX = x + 17;
+                    // 蹲下时手臂收拢
+                    ctx.fillStyle = '#E70012';
+                    ctx.fillRect(x + 2, y + 19, 4, 4);
+                    ctx.fillRect(x + 24, y + 19, 4, 4);
+                    ctx.fillStyle = '#FFCC99';
+                    ctx.fillRect(x + 1, y + 22, 3, 3);
+                    ctx.fillRect(x + 26, y + 22, 3, 3);
+                } else if (this.skidding) {
+                    // 滑步时双腿张开撑地
+                    leftLegX = x + 6;
+                    rightLegX = x + 20;
+                    leftShoeX = x + 4;
+                    rightShoeX = x + 19;
+                    // 手臂前伸保持平衡
+                    ctx.fillStyle = '#E70012';
+                    ctx.fillRect(x + 1, y + 16, 4, 4);
+                    ctx.fillRect(x + 25, y + 16, 4, 4);
+                    ctx.fillStyle = '#FFCC99';
+                    ctx.fillRect(x - 1, y + 18, 3, 3);
+                    ctx.fillRect(x + 28, y + 18, 3, 3);
+                } else if (this.state === 'jumping') {
+                    // 跳跃时双腿微曲并拢
+                    leftLegX = x + 10;
+                    rightLegX = x + 16;
+                    leftShoeX = x + 9;
+                    rightShoeX = x + 15;
+                    // 跳跃时手臂上举（覆盖之前的手臂）
+                    ctx.fillStyle = '#E70012';
+                    ctx.fillRect(x + 2, y + 13, 4, 4);
+                    ctx.fillRect(x + 24, y + 13, 4, 4);
+                    ctx.fillStyle = '#FFCC99';
+                    ctx.fillRect(x + 0, y + 10, 3, 4);
+                    ctx.fillRect(x + 27, y + 10, 3, 4);
+                } else if (this.state === 'walking') {
+                    // 行走动画：双腿交替前后摆动
+                    const offset = this.animFrame === 0 ? 3 : -3;
+                    leftLegX = x + 8 + offset;
+                    rightLegX = x + 16 - offset;
+                    leftShoeX = x + 7 + offset;
+                    rightShoeX = x + 15 - offset;
+                }
+
+                // 绘制腿（蓝色裤子）
+                ctx.fillStyle = '#0045AD';
+                ctx.fillRect(leftLegX, y + 32, 4, 5);
+                ctx.fillRect(rightLegX, y + 32, 4, 5);
+
+                // 绘制鞋子（棕色 #6B4226）
+                ctx.fillStyle = '#6B4226';
+                ctx.fillRect(leftShoeX, y + 37, 6, 3);
+                ctx.fillRect(rightShoeX, y + 37, 6, 3);
+            }
+        }
+
+        // ==================== 游戏主类 ====================
+        class Game {
+            constructor() {
+                this.canvas = document.getElementById('gameCanvas');
+                this.ctx = this.canvas.getContext('2d');
+
+                this.input = new InputHandler();
+                this.camera = new Camera();
+                this.background = new Background();
+                this.mario = new Mario(200, GROUND_Y - MARIO_HEIGHT);
+
+                // ==================== 学生可添加：敌人 ====================
+                // 示例：this.enemies = [new Goomba(500, GROUND_Y - 30), ...];
+                this.enemies = [];
+
+                // ==================== 学生可添加：道具/金币 ====================
+                // 示例：this.items = [new Coin(400, 300), ...];
+                this.items = [];
+
+                // ==================== 学生可添加：关卡地图数据 ====================
+                // 示例：this.tileMap = new TileMap(level1Data);
+                this.tileMap = null;
+
+                // ---- 粒子系统 ----
+                this.particles = [];
+            }
+
+            start() {
+                const loop = () => {
+                    this.update();
+                    this.draw();
+                    requestAnimationFrame(loop);
+                };
+                loop();
+            }
+
+            update() {
+                this.mario.update(this.input);
+                this.camera.update(this.mario.x, this.mario.width);
+                this.background.update();
+
+                // ---- 粒子更新 ----
+                for (let i = this.particles.length - 1; i >= 0; i--) {
+                    this.particles[i].update();
+                    if (!this.particles[i].alive) {
+                        this.particles.splice(i, 1);
+                    }
+                }
+
+                // ---- 马里奥产生尘土 ----
+                this.mario.generateDust(this.particles);
+
+                // ==================== 学生可添加：敌人更新逻辑 ====================
+                // this.enemies.forEach(enemy => enemy.update());
+
+                // ==================== 学生可添加：道具更新逻辑 ====================
+                // this.items.forEach(item => item.update());
+
+                // ==================== 学生可添加：碰撞检测扩展 ====================
+                // 例如：检测马里奥与敌人、道具、砖块等的碰撞
+            }
+
+            draw() {
+                this.ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+                // 1. 绘制视差背景
+                this.background.draw(this.ctx, this.camera.x);
+
+                // 2. 绘制地面（绿色草坪 + 棕色泥土）
+                this.drawGround(this.ctx, this.camera.x);
+
+                // 3. 绘制尘土粒子（在马里奥之前）
+                this.particles.forEach(p => p.draw(this.ctx, this.camera.x));
+
+                // 4. 绘制马里奥
+                this.mario.draw(this.ctx, this.camera.x);
+
+                // ==================== 学生可添加：绘制敌人 ====================
+                // this.enemies.forEach(enemy => enemy.draw(this.ctx, this.camera.x));
+
+                // ==================== 学生可添加：绘制道具/方块 ====================
+                // this.items.forEach(item => item.draw(this.ctx, this.camera.x));
+
+                // ==================== 学生可添加：绘制关卡地图（砖块、管道等）=================
+                // if (this.tileMap) this.tileMap.draw(this.ctx, this.camera.x);
+            }
+
+            drawGround(ctx, cameraX) {
+                // ---- 绿色草坪表层 ----
+                ctx.fillStyle = '#4CAF50';
+                ctx.fillRect(0, GROUND_Y, CANVAS_WIDTH, 20);
+
+                // ---- 草叶装饰（像素风格小三角）----
+                ctx.fillStyle = '#388E3C';
+                const grassStart = Math.floor(cameraX / 20) * 20;
+                for (let wx = grassStart; wx < cameraX + CANVAS_WIDTH; wx += 20) {
+                    const sx = wx - cameraX;
+                    ctx.beginPath();
+                    ctx.moveTo(sx + 2, GROUND_Y);
+                    ctx.lineTo(sx + 5, GROUND_Y - 7);
+                    ctx.lineTo(sx + 8, GROUND_Y);
+                    ctx.fill();
+                }
+
+                // ---- 棕色泥土层 ----
+                ctx.fillStyle = '#795548';
+                ctx.fillRect(0, GROUND_Y + 20, CANVAS_WIDTH, CANVAS_HEIGHT - GROUND_Y - 20);
+
+                // ---- 泥土纹理细节 ----
+                ctx.fillStyle = '#6D4C41';
+                const dirtStart = Math.floor(cameraX / 40) * 40;
+                for (let wx = dirtStart; wx < cameraX + CANVAS_WIDTH; wx += 40) {
+                    const sx = wx - cameraX;
+                    ctx.fillRect(sx + 5, GROUND_Y + 35, 8, 4);
+                    ctx.fillRect(sx + 25, GROUND_Y + 60, 6, 3);
+                    ctx.fillRect(sx + 15, GROUND_Y + 90, 10, 5);
+                }
+            }
+        }
+
+        // ==================== 启动游戏 ====================
+        // 当DOM加载完成后启动
+        window.addEventListener('DOMContentLoaded', () => {
+            const game = new Game();
+            game.start();
+            console.log('马里奥教学原型已启动！双击方向键加速跑，方向键快速切换触发滑步。');
+        });
+    </script>
+</body>
+</html>
