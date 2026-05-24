@@ -113,6 +113,40 @@
             }
         }
 
+        // ==================== 粒子类（特效） ====================
+        class Particle {
+            constructor(x, y, vx, vy, life) {
+                this.x = x;
+                this.y = y;
+                this.vx = vx;
+                this.vy = vy;
+                this.life = life;
+                this.maxLife = life;
+                this.size = Math.random() * 3 + 2;
+            }
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.vy += 0.05; // 微弱重力
+                this.vx *= 0.95; // 空气阻力
+                this.life--;
+                this.size += 0.1; // 烟雾随时间轻微膨胀，增加Q弹感
+            }
+            draw(ctx, cameraX) {
+                const alpha = this.life / this.maxLife;
+                // 使用与地面草坪相近的绿色 (#4CAF50) 替换之前的颜色，使着陆特效更贴合地表视觉
+                ctx.fillStyle = `rgba(76, 175, 80, ${alpha * 0.7})`;
+                const px = this.x - cameraX;
+                const py = this.y;
+                const s = this.size;
+
+                // 绘制三个重叠的圆圈以形成卡通“烟雾团” (Puff)
+                ctx.beginPath(); ctx.arc(px, py, s, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(px + s * 0.5, py - s * 0.3, s * 0.7, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(px + s * 0.4, py + s * 0.2, s * 0.6, 0, Math.PI * 2); ctx.fill();
+            }
+        }
+
         // ==================== 背景管理类（视差滚动核心） ====================
         class Background {
             constructor() {
@@ -220,13 +254,14 @@
                 this.animTimer = 0;    // 动画计时器
 
                 // ---- Q弹物理变量（Spring-Damper）----
-                this.springK = 0.15;           // 弹性系数 (Stiffness)
-                this.springDamping = 0.08;     // 阻尼系数 (Damping)
+                this.springK = 0.22;           // 增加弹性系数，回弹更有力
+                this.springDamping = 0.04;     // 降低阻尼，增加余震次数
                 this.springVelocityY = 0.0;    // 形变速度
                 this.stretchX = 1.0;           // 当前水平拉伸
                 this.stretchY = 1.0;           // 当前垂直拉伸
                 this.targetStretchY = 1.0;     // 目标垂直拉伸（弹簧平衡点）
                 this.wasOnGround = true;       // 上一帧是否在地面
+                this.justLanded = false;       // 是否刚刚着陆
 
                 // ---- 蹲下/快速下落 ----
                 this.crouching = false;  // 是否按下下箭头键
@@ -377,6 +412,7 @@
                 // 检测着陆瞬间（上一帧在空中，这一帧落地）
                 const justLanded = !this.wasOnGround && this.onGround;
                 this.wasOnGround = this.onGround;
+                this.justLanded = justLanded;
 
                 if (this.crouching && this.onGround) {
                     this.targetStretchY = 0.65;
@@ -549,6 +585,7 @@
                 this.camera = new Camera();
                 this.background = new Background();
                 this.mario = new Mario(200, GROUND_Y - MARIO_HEIGHT);
+                this.particles = [];
 
                 // ==================== 学生可添加：敌人 ====================
                 // 示例：this.enemies = [new Goomba(500, GROUND_Y - 30), ...];
@@ -598,6 +635,9 @@
 
                 // 3. 绘制马里奥
                 this.mario.draw(this.ctx, this.camera.x);
+
+                // 4. 绘制粒子
+                this.particles.forEach(p => p.draw(this.ctx, this.camera.x));
 
                 // ==================== 学生可添加：绘制敌人 ====================
                 // this.enemies.forEach(enemy => enemy.draw(this.ctx, this.camera.x));
