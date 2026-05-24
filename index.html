@@ -241,8 +241,11 @@
                 if (down) {
                     this.crouching = true;
                     if (this.onGround) {
-                        // 地面蹲下：禁止移动，压扁变形
-                        this.vx = 0;
+                        // 地面蹲下：应用惯性滑行减速，压扁变形
+                        this.vx *= 0.84; // 适度惯性减速 (约 0.15 秒衰减)
+                        if (Math.abs(this.vx) < 0.15) {
+                            this.vx = 0;
+                        }
                         this.state = 'idle';
                     } else {
                         // 空中快速下落：施加额外下坠力
@@ -252,20 +255,31 @@
                     this.crouching = false;
                 }
 
-                // ----- 水平移动（蹲下时禁止移动）-----
-                if (!this.crouching || !this.onGround) {
-                    const speed = MOVE_SPEED;
+                // ----- 水平移动（未蹲下时允许加速，释放或蹲下时允许减速滑行）-----
+                if (!this.crouching) {
                     if (left) {
-                        this.vx = -speed;
+                        this.vx = -MOVE_SPEED;
                         this.facing = 'left';
                         if (this.onGround) this.state = 'walking';
                     } else if (right) {
-                        this.vx = speed;
+                        this.vx = MOVE_SPEED;
                         this.facing = 'right';
                         if (this.onGround) this.state = 'walking';
                     } else {
-                        this.vx = 0;
-                        if (this.onGround && !this.crouching) this.state = 'idle';
+                        // 释放按键：经典适度惯性滑行减速 (摩擦衰减)
+                        if (this.onGround) {
+                            this.vx *= 0.84;
+                            if (Math.abs(this.vx) < 0.15) {
+                                this.vx = 0;
+                                this.state = 'idle';
+                            } else {
+                                this.state = 'walking'; // 依然处于滑行走的动效状态
+                            }
+                        } else {
+                            // 空中释放按键：微弱空气阻力衰减
+                            this.vx *= 0.95;
+                            if (Math.abs(this.vx) < 0.15) this.vx = 0;
+                        }
                     }
                 }
 
@@ -311,7 +325,8 @@
 
                 // ----- 行走动画帧切换 -----
                 if (this.state === 'walking') {
-                    this.animTimer++;
+                    // 步频匹配：按实际速度缩放动画帧速率，速度越慢，迈步动画越平缓
+                    this.animTimer += Math.abs(this.vx) / MOVE_SPEED;
                     const threshold = 8; // 行走时步伐阈值
                     if (this.animTimer > threshold) {
                         this.animTimer = 0;
@@ -320,6 +335,14 @@
                 } else {
                     this.animFrame = 0;
                     this.animTimer = 0;
+                }
+
+                // ============ 行走形变累加器 ============
+                if (this.state === 'walking') {
+                    const cycleSpeed = 0.28 * (Math.abs(this.vx) / MOVE_SPEED); // 形变频度随速度衰减
+                    this.walkCycle = (this.walkCycle || 0) + cycleSpeed;
+                } else {
+                    this.walkCycle = 0;
                 }
 
                 // ============ 起跑预备计时器 ============
@@ -381,14 +404,10 @@
                         this.targetStretchY = 1.0;
                     }
                 } else if (this.state === 'walking') {
-                    // 行走时：根据动画帧做微小的左右倾斜/拉伸
-                    if (this.animFrame === 0) {
-                        this.targetStretchX = 1.08;
-                        this.targetStretchY = 0.94;
-                    } else {
-                        this.targetStretchX = 0.94;
-                        this.targetStretchY = 1.06;
-                    }
+                    // 纯形变弹性律动：使用行走形变累加器产生高频微幅弹性震荡
+                    const pulse = Math.sin(this.walkCycle || 0) * 0.06; // 6% 的微幅震荡
+                    this.targetStretchX = 1.0 + pulse;
+                    this.targetStretchY = 1.0 - pulse;
                 } else {
                     // 站立时回归正常
                     this.targetStretchX = 1.0;
