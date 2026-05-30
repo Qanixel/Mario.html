@@ -44,7 +44,6 @@
         const MARIO_HEIGHT = 40;
 
         // ---- 动画常量 ----
-        const SKID_DURATION = 7;       // 滑步持续帧数
         const ANTICIPATION_DURATION = 6; // 起跑预备帧数
 
         // ==================== 输入处理类 ====================
@@ -113,39 +112,6 @@
             }
         }
 
-        // ==================== 粒子类（特效） ====================
-        class Particle {
-            constructor(x, y, vx, vy, life) {
-                this.x = x;
-                this.y = y;
-                this.vx = vx;
-                this.vy = vy;
-                this.life = life;
-                this.maxLife = life;
-                this.size = Math.random() * 3 + 2;
-            }
-            update() {
-                this.x += this.vx;
-                this.y += this.vy;
-                this.vy += 0.05; // 微弱重力
-                this.vx *= 0.95; // 空气阻力
-                this.life--;
-                this.size += 0.1; // 烟雾随时间轻微膨胀，增加Q弹感
-            }
-            draw(ctx, cameraX) {
-                const alpha = this.life / this.maxLife;
-                // 使用与地面草坪相近的绿色 (#4CAF50) 替换之前的颜色，使着陆特效更贴合地表视觉
-                ctx.fillStyle = `rgba(76, 175, 80, ${alpha * 0.7})`;
-                const px = this.x - cameraX;
-                const py = this.y;
-                const s = this.size;
-
-                // 绘制三个重叠的圆圈以形成卡通“烟雾团” (Puff)
-                ctx.beginPath(); ctx.arc(px, py, s, 0, Math.PI * 2); ctx.fill();
-                ctx.beginPath(); ctx.arc(px + s * 0.5, py - s * 0.3, s * 0.7, 0, Math.PI * 2); ctx.fill();
-                ctx.beginPath(); ctx.arc(px + s * 0.4, py + s * 0.2, s * 0.6, 0, Math.PI * 2); ctx.fill();
-            }
-        }
 
         // ==================== 背景管理类（视差滚动核心） ====================
         class Background {
@@ -254,12 +220,11 @@
                 this.animTimer = 0;    // 动画计时器
 
                 // ---- Q弹物理变量（Spring-Damper）----
-                this.springK = 0.22;           // 增加弹性系数，回弹更有力
-                this.springDamping = 0.04;     // 降低阻尼，增加余震次数
+                this.springK = 0.15;           // 弹性系数 (Elastic stiffness)
+                this.springDamping = 0.08;     // 阻尼系数 (Viscous damping)
                 this.springVelocityY = 0.0;    // 形变速度
                 this.stretchX = 1.0;           // 当前水平拉伸
                 this.stretchY = 1.0;           // 当前垂直拉伸
-                this.targetStretchY = 1.0;     // 目标垂直拉伸（弹簧平衡点）
                 this.wasOnGround = true;       // 上一帧是否在地面
                 this.justLanded = false;       // 是否刚刚着陆
 
